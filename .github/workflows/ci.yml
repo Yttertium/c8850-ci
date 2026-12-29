@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      PROFILE:
+        description: "Build profile"
+        required: true
+        type: choice
+        options:
+          - standard
+          - slim
+        default: standard
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  linux-arm64:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout config
+        uses: actions/checkout@v4
+        with:
+          path: cfg_src
+
+      - name: Prepare host
+        run: |
+          df -h /
+          mkdir -p /tmp/cfg_stash
+          cp -a cfg_src/. /tmp/cfg_stash/
+          rm -rf cfg_src
+
+          sudo swapoff -a || true
+          sudo rm -f /swapfile /mnt/swapfile || true
+
+          sudo systemctl stop docker.service docker.socket containerd.service 2>/dev/null || true
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /opt/hostedtoolcache \
+            /usr/share/swift \
+            /usr/local/share/powershell \
+            /usr/local/share/boost \
+            /usr/local/julia* \
+            /usr/local/aws-cli \
+            /usr/local/aws-sam-cli \
+            /usr/lib/llvm-* \
+            /opt/google \
+            /opt/microsoft \
+            /usr/lib/firefox \
+            /var/lib/docker \
+            /var/lib/containerd
+          sudo apt-get clean
+
+          sudo fallocate -l 10G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          sudo sysctl vm.swappiness=30 || true
+          for pid in $(pgrep -f "Runner\." || true); do
+            echo -1000 | sudo tee "/proc/$pid/oom_score_adj" >/dev/null 2>&1 || true
+          done
+          df -h /
+          free -h
+
+          FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          if [ "${FREE_GB}" -lt 85 ]; then
+            echo "::error::Insufficient free disk (${FREE_GB} GB < 85 GB). Ensure runner has 150GB disk (public visibility)."
+            exit 1
+          fi
+
+      - name: Install host packages
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y repo bc bison build-essential ccache curl flex \
+            g++-multilib gcc-multilib git gnupg gperf imagemagick lib32readline-dev lib32z1-dev \
+            libelf-dev lz4 libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
+            python3 rsync schedtool squashfs-tools xsltproc zip zlib1g-dev zstd
+          sudo apt-get clean
+          free -h
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: c8850-${{ inputs.PROFILE }}
+          max-size: 5G
+
+      - name: Sync workspace
+        run: |
+          mkdir -p "$HOME/ws"
+          cd "$HOME/ws"
+          git config --global user.name "ci-bot"
+          git config --global user.email "ci-bot@users.noreply.github.com"
+          git config --global color.ui false
+
+          repo init --depth=1 -g default,-mips,-darwin,-notdefault \
+            -u https://github.com/TWRP-Test/platform_manifest_twrp_aosp.git \
+            -b twrp-16.0
+
+          (while true; do echo "[$(date +%T)] syncing..."; df -h / | tail -1; sleep 60; done) &
+          MON_PID=$!
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune --force-sync -j"$(nproc)"
+          kill "$MON_PID" 2>/dev/null || true
+
+          rm -rf .repo/project-objects .repo/projects
+          df -h /
+
+      - name: Apply overlay
+        run: |
+          cd "$HOME/ws"
+          mkdir -p device/qcom/c8850
+          cp -a /tmp/cfg_stash/. device/qcom/c8850/
+          rm -rf device/qcom/c8850/.git device/qcom/c8850/out device/qcom/c8850/local_private /tmp/cfg_stash
+          chmod +x device/qcom/c8850/patches/apply-patches.sh device/qcom/c8850/recovery/root/system/bin/*.sh
+          bash device/qcom/c8850/patches/apply-patches.sh "$HOME/ws"
+
+      - name: Build image
+        run: |
+          cd "$HOME/ws"
+          set +u
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export USE_CCACHE=1
+          export CCACHE_EXEC="$(command -v ccache)"
+          if [ "${{ inputs.PROFILE }}" = "slim" ]; then
+            export SLIM_NOCRYPTO=true
+          fi
+          lunch twrp_c8850-bp2a-eng
+
+          (while true; do echo "[$(date +%T)] building..."; free -h | head -2; df -h / | tail -1; sleep 60; done) &
+          MON_PID=$!
+          set -o pipefail
+          BUILD_JOBS=$(( $(nproc) > 2 ? $(nproc) - 1 : $(nproc) ))
+          if ! mka recoveryimage -j"${BUILD_JOBS}" 2>&1 | tee /tmp/build.log; then
+            kill "$MON_PID" 2>/dev/null || true
+            ERR_LINES=$(grep -A 4 -E "FAILED:|error:|Error |unknown target|depends on undefined" /tmp/build.log | tail -n 20 | tr '\r\n' ' ' | cut -c1-950)
+            echo "::error title=Build Error::${ERR_LINES:-See step log tail}"
+            tail -n 100 /tmp/build.log
+            exit 1
+          fi
+          kill "$MON_PID" 2>/dev/null || true
+
+      - name: Pack output
+        run: |
+          cd "$HOME/ws"
+          RAW_IMG="out/target/product/c8850/recovery.img"
+          META_BIN="device/qcom/c8850/prebuilt/meta.bin"
+          PACK_PY="device/qcom/c8850/tools/pack_img.py"
+          DATE_TAG="$(date +%Y%m%d)"
+          OUT_BUNDLE="/tmp/c8850_out"
+          mkdir -p "$OUT_BUNDLE"
+
+          python3 "$PACK_PY" inspect "$RAW_IMG" || true
+
+          IMG_A="$OUT_BUNDLE/c8850-${{ inputs.PROFILE }}-${DATE_TAG}-a.img"
+          IMG_B="$OUT_BUNDLE/c8850-${{ inputs.PROFILE }}-${DATE_TAG}-b.img"
+
+          python3 "$PACK_PY" graft -i "$RAW_IMG" -a "$META_BIN" -o "$IMG_A" --fix-os-version
+          python3 "$PACK_PY" strip -i "$RAW_IMG" -o "$IMG_B" --fix-os-version
+
+          sha256sum "$IMG_A" "$IMG_B" | tee "$OUT_BUNDLE/SHA256SUMS.txt"
+          ls -lh "$OUT_BUNDLE"
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-c8850-${{ inputs.PROFILE }}-${{ github.run_number }}
+          path: /tmp/c8850_out/*
+          if-no-files-found: error
+          retention-days: 14

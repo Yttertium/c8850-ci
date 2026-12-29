@@ -1,0 +1,76 @@
+on early-init
+    write /proc/sys/kernel/firmware_config/force_sysfs_fallback 1
+
+on init
+    mkdir /cust
+    mkdir /log
+    mkdir /usb
+    mkdir /mnt/vendor/persist 0771 system system
+    mkdir /vendor/firmware_mnt 0771 system system
+    mkdir /vendor/htee-system 0755 root root
+    mkdir /vendor/log 0775 root system
+    mkdir /vendor/log/thplog 0775 root system
+    setprop htee.version "7.0.0"
+
+on early-boot
+    write /sys/kernel/boot_adsp/boot 1
+    write /sys/kernel/boot_cdsp/boot 1
+
+service vendor.qseecomd /vendor/bin/qseecomd
+    socket notify-topology stream 660 system drmrpc
+    user root
+    group root drmrpc
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.minkdaemon /vendor/bin/hlosminkdaemon
+    user system
+    group system vendor_ssgtzd wakelock
+    capabilities WAKE_ALARM BLOCK_SUSPEND
+    socket ssgtzd stream 0660 system vendor_ssgtzd
+    socket hlos_mink_opener stream 0660 system system
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.keymint /vendor/bin/hw/android.hardware.security.onekeymint-service-qti
+    user system
+    group system drmrpc
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.secretkeeper /vendor/bin/hw/android.hardware.security.secretkeeper-service-qti
+    user nobody
+    group drmrpc
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.gatekeeper_default /vendor/bin/hw/android.hardware.gatekeeper-rust-service-qti
+    user system
+    group system
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.avf_qcvm /vendor/bin/avf_qcvm_manager
+    user root
+    group root system
+    capabilities IPC_LOCK NET_BIND_SERVICE SYS_RESOURCE SYS_NICE
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.teecd /vendor/bin/teecd
+    user root
+    group root system readproc
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.libteec-aidl /vendor/bin/hw/vendor.honor.hardware.libteec-service
+    user system
+    group system readproc
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.security-hal /vendor/bin/hw/vendor.honor.hardware.security-service
+    user system
+    group system nfc
+    disabled
+    seclabel u:r:recovery:s0

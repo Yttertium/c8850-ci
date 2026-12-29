@@ -1,0 +1,9 @@
+out/
+local_private/
+README.md
+__pycache__/
+*.pyc
+*.pyo
+*.log
+.DS_Store
+Thumbs.db

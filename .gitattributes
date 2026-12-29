@@ -1,0 +1,16 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.rc text eol=lf
+*.mk text eol=lf
+*.bp text eol=lf
+*.patch text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.prop text eol=lf
+*.fstab text eol=lf
+*.flags text eol=lf
+*.bin binary
+*.so binary
+*.csv binary
+*.img binary
+prebuilt/kernel binary

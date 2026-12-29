@@ -1,0 +1,11 @@
+on early-fs
+    chmod 0444 /sys/devices/virtual/android_usb/android0/switch_index
+    chmod 0444 /sys/devices/virtual/hw_usb/hw_usb_switch/switch_index
+    start usb_port
+
+service usb_port /vendor/bin/usb_port
+    user root
+    group root system
+    oneshot
+    disabled
+    seclabel u:r:recovery:s0

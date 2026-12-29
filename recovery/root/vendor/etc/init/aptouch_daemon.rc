@@ -1,0 +1,13 @@
+service aptouch /vendor/bin/aptouch_daemon
+    user root
+    group root system shell vendor_dsm log wakelock
+    seclabel u:r:recovery:s0
+
+on boot
+    start aptouch
+
+on property:odm.thp.service_enable=1
+    start aptouch
+
+on property:odm.thp.service_enable=0
+    stop aptouch

@@ -1,0 +1,9 @@
+DEVICE_PATH := device/qcom/c8850
+
+$(call inherit-product, $(DEVICE_PATH)/device.mk)
+
+PRODUCT_DEVICE := c8850
+PRODUCT_NAME := twrp_c8850
+PRODUCT_BRAND := qti
+PRODUCT_MODEL := canoe
+PRODUCT_MANUFACTURER := QUALCOMM
